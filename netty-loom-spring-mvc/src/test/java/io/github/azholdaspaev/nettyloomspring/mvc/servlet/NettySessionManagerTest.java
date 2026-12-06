@@ -383,6 +383,68 @@ class NettySessionManagerTest {
         assertEquals(0, manager.size());
     }
 
+    @Test
+    void shouldNotSwallowVirtualMachineErrorOnSweep() {
+        NettyHttpSession session = manager.newSession();
+        session.setAttribute("fatal", new HttpSessionBindingListener() {
+            @Override
+            public void valueUnbound(HttpSessionBindingEvent event) {
+                throw new OutOfMemoryError("Java heap space");
+            }
+        });
+        clock.set(ONE_MINUTE * 1000L);
+
+        assertThrows(OutOfMemoryError.class, () -> manager.sweep(clock.get()));
+    }
+
+    @Test
+    void shouldNotSwallowVirtualMachineErrorOnScheduledSweep() {
+        var exploding = new NettySessionManager(new DefaultNettyServletContext(), () -> {
+            throw new OutOfMemoryError("Java heap space");
+        });
+
+        try {
+            assertThrows(OutOfMemoryError.class, exploding::sweepQuietly);
+        } finally {
+            exploding.close();
+        }
+    }
+
+    @Test
+    void shouldNotSwallowVirtualMachineErrorOnClose() {
+        NettyHttpSession session = manager.newSession();
+        session.setAttribute("fatal", new HttpSessionBindingListener() {
+            @Override
+            public void valueUnbound(HttpSessionBindingEvent event) {
+                throw new OutOfMemoryError("Java heap space");
+            }
+        });
+
+        assertThrows(OutOfMemoryError.class, manager::close);
+    }
+
+    @Test
+    void shouldNotSwallowVirtualMachineErrorOnCloseResidualPass() {
+        var reachedResidualPass = new AtomicBoolean();
+        servletContext.addListener(new HttpSessionListener() {
+            @Override
+            public void sessionDestroyed(HttpSessionEvent event) {
+                if (manager.size() == 0) {
+                    manager.open();
+                    manager.newSession();
+                    return;
+                }
+                reachedResidualPass.set(true);
+                throw new OutOfMemoryError("Java heap space");
+            }
+        });
+        manager.newSession();
+
+        assertThrows(OutOfMemoryError.class, manager::close);
+        assertTrue(reachedResidualPass.get(),
+            "the drain loop removes a session before notifying, so size() > 0 proves the throw ran in the residual pass");
+    }
+
     // --- Reading the requested id from the request cookies (issue #91) ---
 
     private static final String SESSION_COOKIE = NettySessionCookieConfig.DEFAULT_NAME;

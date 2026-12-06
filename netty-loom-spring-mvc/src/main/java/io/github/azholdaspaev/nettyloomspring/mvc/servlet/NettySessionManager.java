@@ -412,6 +412,7 @@ public class NettySessionManager {
                     reclaimed++;
                 }
             } catch (Throwable failure) {
+                NettyListenerRegistry.rethrowIfFatal(failure);
                 /*
                  * Per session, not per pass: ConcurrentHashMap iterates in a stable order, so one bad
                  * session aborting the loop would skip everything ordered after it on every future pass
@@ -503,11 +504,11 @@ public class NettySessionManager {
         try {
             sweep(clock.getAsLong());
         } catch (Throwable failure) {
+            NettyListenerRegistry.rethrowIfFatal(failure);
             /*
-             * Throwable, not RuntimeException: scheduleWithFixedDelay cancels the task on anything that
-             * escapes, silently and for the lifetime of the application. An application listener raising
-             * NoClassDefFoundError from valueUnbound is enough, and reclamation stopping without a log
-             * line is exactly the unbounded growth this class exists to prevent.
+             * Throwable, not RuntimeException: scheduleWithFixedDelay cancels the task on any non-fatal
+             * failure that escapes, silently and for the lifetime of the application, and reclamation
+             * stopping without a log line is exactly the unbounded growth this class exists to prevent.
              */
             log.warn("Session sweep failed", failure);
         }
@@ -557,6 +558,7 @@ public class NettySessionManager {
                 try {
                     evict(entry.getValue());
                 } catch (Throwable failure) {
+                    NettyListenerRegistry.rethrowIfFatal(failure);
                     log.warn("Failed to expire session {} during shutdown", entry.getKey(), failure);
                 }
                 /*
@@ -579,6 +581,7 @@ public class NettySessionManager {
                         session.unbindAll();
                     }
                 } catch (Throwable failure) {
+                    NettyListenerRegistry.rethrowIfFatal(failure);
                     log.warn("Failed to expire session {} during shutdown", session.getId(), failure);
                 }
             }
